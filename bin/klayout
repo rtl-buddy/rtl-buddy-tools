@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs the KLayout that `make klayout` unpacked into tools/: klayout.org's app
+# bundle on macOS, its distro package on Linux.
+root="$(dirname "$(realpath "$0")")/.."
+if [ "$(uname -s)" = Darwin ]; then
+  exec "$root/tools/klayout.app/Contents/MacOS/klayout" "$@"
+fi
+k="$root/tools/klayout/usr"
+LD_LIBRARY_PATH="$k/lib64/klayout:$k/lib/klayout${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH
+# Without a display, Qt's offscreen platform lets batch runs (-b, -zz) start.
+if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
+  export QT_QPA_PLATFORM
+fi
+exec "$k/bin/klayout" "$@"

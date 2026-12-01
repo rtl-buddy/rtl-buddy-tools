@@ -44,6 +44,7 @@ VMAKE ?= $(MAKE)
 endif
 
 .PHONY: all yosys yosys-slang yices boolector verilator surfer veridian sby verible openroad \
+        signoff klayout magic netgen \
         openxc7 openxc7-boost openxc7-nextpnr openxc7-prjxray openxc7-chipdb
 
 all: yosys yosys-slang yices boolector verilator surfer veridian sby verible openroad
@@ -52,6 +53,9 @@ all: yosys yosys-slang yices boolector verilator surfer veridian sby verible ope
 # per-part nextpnr chipdb) is OPTIONAL and intentionally NOT part of `all`:
 # `make` / `make all` never build it. Build it on demand with `make
 # openxc7`. See the openXC7 section near the end of this file.
+#
+# `signoff` (KLayout, Magic, Netgen) is OPTIONAL too and not part of `all`;
+# see the sign-off section below.
 
 # yosys >= 0.67 builds with CMake only. Installed into tools/ (bin/, share/yosys/)
 # so yosys-config reports real include/data dirs and yosys-smtbmc finds its
@@ -286,6 +290,121 @@ verible:
 		https://github.com/chipsalliance/verible/releases/download/$$tag/$$tb; \
 	tar -C tools/src -xzf tools/src/$$tb; \
 	install tools/src/verible-$$tag/bin/* tools/bin/
+endif
+
+# ===========================================================================
+# Physical sign-off tools (OPTIONAL; not built by `all`): KLayout DRC, Magic
+# DRC and extraction, Netgen LVS.
+#
+#   make signoff                 # klayout magic netgen
+#
+# Versions are the ones LibreLane's Nix environment builds (fossi-foundation/
+# nix-eda at the revision LibreLane pins), so `rb signoff` and LibreLane-based
+# prechecks run the same tools.
+#
+# Magic and Netgen are batch builds: Tcl interpreter, no Tk, X11, OpenGL or
+# Cairo. They run as `magic -dnull -noconsole` and `netgen -batch` (or
+# `netgen -noconsole`); without those flags their launchers start Tk's
+# console and fail. KLayout is the layout viewer. Tcl comes from brew
+# tcl-tk@8 on macOS; on Linux from ~/.local when install-prereqs-linux.sh
+# built it there, else from the system's tcl-devel.
+signoff: klayout magic netgen
+
+, := ,
+ifeq ($(UNAME),Darwin)
+SIGNOFF_TCL := --with-tcl=$(BREW)/opt/tcl-tk@8/lib --with-tcllibs=$(BREW)/opt/tcl-tk@8/lib \
+	--with-tclincls=$(BREW)/opt/tcl-tk@8/include/tcl-tk
+SIGNOFF_ENV := PATH="$(BREW)/opt/gnu-sed/libexec/gnubin:$(BREW)/bin:$$PATH" \
+	CFLAGS="-O2 -Wno-error=implicit-function-declaration"
+SIGNOFF_RPATH :=
+else
+SIGNOFF_TCLDIR := $(if $(wildcard $(HOME)/.local/lib/tclConfig.sh),$(HOME)/.local/lib)
+SIGNOFF_TCL := $(if $(SIGNOFF_TCLDIR),--with-tcl=$(SIGNOFF_TCLDIR) --with-tcllibs=$(SIGNOFF_TCLDIR) \
+	--with-tclincls=$(HOME)/.local/include)
+SIGNOFF_ENV :=
+SIGNOFF_RPATH := $(if $(SIGNOFF_TCLDIR),-Wl$(,)-rpath$(,)$(SIGNOFF_TCLDIR))
+endif
+
+# tools/bin/magic (the launcher script) pins CAD_ROOT to this install, as
+# nix-eda's build does, so a CAD_ROOT in the caller's environment cannot
+# point it at another Magic's startup scripts.
+magic:
+	cd magic && $(SIGNOFF_ENV) ./configure --prefix=$(ROOT)/tools $(SIGNOFF_TCL) \
+		--without-tk --without-x --with-opengl=no --with-cairo=no \
+		$(if $(SIGNOFF_RPATH),LDFLAGS=$(SIGNOFF_RPATH))
+	$(SIGNOFF_ENV) $(MAKE) -C magic -j$(JOBS)
+	$(SIGNOFF_ENV) $(MAKE) -C magic install
+	{ head -n 1 tools/bin/magic; echo "export CAD_ROOT='$(ROOT)/tools/lib'"; \
+		tail -n +2 tools/bin/magic; } > tools/bin/magic.tmp
+	mv tools/bin/magic.tmp tools/bin/magic && chmod 755 tools/bin/magic
+	tools/bin/magic --version
+
+# Netgen's configure ignores LDFLAGS, so the RPATH goes on the make command
+# line. Its defs.mak sets LD_RUN_PATH to a -Wl,-rpath flag; with LD_RUN_PATH
+# also in the environment (site-env.sh) make exports that flag to the
+# linker, which reads it as a directory and fails, hence `env -u`.
+netgen:
+	cd netgen && $(SIGNOFF_ENV) ./configure --prefix=$(ROOT)/tools $(SIGNOFF_TCL) \
+		--with-tk=no --without-x
+	env -u LD_RUN_PATH $(SIGNOFF_ENV) $(MAKE) -C netgen -j$(JOBS) \
+		$(if $(SIGNOFF_RPATH),LDFLAGS=$(SIGNOFF_RPATH))
+	env -u LD_RUN_PATH $(SIGNOFF_ENV) $(MAKE) -C netgen install \
+		$(if $(SIGNOFF_RPATH),LDFLAGS=$(SIGNOFF_RPATH))
+	tools/bin/netgen --version
+
+# KLayout is not built here: it needs Qt, Ruby and Python development files.
+# `make klayout` unpacks klayout.org's own build for this host into tools/;
+# bin/klayout runs it.
+#   Darwin: the standard (ST) app bundle for this macOS release (Qt inside
+#     the bundle, the system's Ruby and Python), copied to tools/klayout.app.
+#     For a release not listed below, set KLAYOUT_DMG to the dmg's path under
+#     downloads/MacOS/ (https://www.klayout.de/build.html).
+#   Linux: the RPM (RHEL 8 and 9 families) or deb (Ubuntu) for this distro,
+#     unpacked without root into tools/klayout. Its runtime libraries (Qt 5,
+#     Ruby, Python, libgit2) come from the host's packages; the recipe lists
+#     any that are missing and fails. For another distro, set KLAYOUT_PKG to
+#     the package's path under downloads/.
+KLAYOUT_VERSION := 0.30.13
+ifeq ($(UNAME),Darwin)
+KLAYOUT_MACOS := $(shell sw_vers -productVersion | cut -d. -f1)
+KLAYOUT_DMG ?= $(strip \
+	$(if $(filter 14,$(KLAYOUT_MACOS)),ST-klayout-$(KLAYOUT_VERSION)-macOS-Sonoma-C32-1-qt5MP-RsysPsys.dmg) \
+	$(if $(filter 15,$(KLAYOUT_MACOS)),ST-klayout-$(KLAYOUT_VERSION)-macOS-Sequoia-C32-1-qt5MP-RsysPsys.dmg) \
+	$(if $(filter 26,$(KLAYOUT_MACOS)),ARM64/arm64ST-klayout-$(KLAYOUT_VERSION)-macOS-Tahoe-C32-1-qt5MP-RsysPsys.dmg) \
+	$(if $(filter 27,$(KLAYOUT_MACOS)),ARM64/arm64ST-klayout-$(KLAYOUT_VERSION)-macOS-GoldenGate-C32-1-qt5MP-RsysPsys.dmg))
+klayout:
+	@test -n "$(KLAYOUT_DMG)" || { echo "no KLayout $(KLAYOUT_VERSION) bundle listed for macOS $(KLAYOUT_MACOS); set KLAYOUT_DMG" >&2; exit 1; }
+	mkdir -p tools/src
+	test -f tools/src/$(notdir $(KLAYOUT_DMG)) || curl -fsSL -o tools/src/$(notdir $(KLAYOUT_DMG)) \
+		https://www.klayout.org/downloads/MacOS/$(KLAYOUT_DMG)
+	set -e; mnt=$$(mktemp -d); \
+	hdiutil attach -quiet -nobrowse -readonly -mountpoint $$mnt tools/src/$(notdir $(KLAYOUT_DMG)); \
+	rm -rf tools/klayout.app; cp -R $$mnt/klayout.app tools/ || { hdiutil detach -quiet $$mnt; exit 1; }; \
+	hdiutil detach -quiet $$mnt
+	bin/klayout -b -v
+else
+KLAYOUT_PKG ?= $(shell . /etc/os-release 2>/dev/null; \
+	case "$$ID:$${VERSION_ID%%.*}" in \
+	(rocky:8|rhel:8|almalinux:8|centos:8) echo CentOS_8/klayout-$(KLAYOUT_VERSION)-0.x86_64.rpm ;; \
+	(rocky:9|rhel:9|almalinux:9) echo RockyLinux_9/klayout-$(KLAYOUT_VERSION)-0.x86_64.rpm ;; \
+	(ubuntu:*) echo Ubuntu-$${VERSION_ID%%.*}/klayout_$(KLAYOUT_VERSION)-1_amd64.deb ;; \
+	esac)
+KLAYOUT_LIBS := $(ROOT)/tools/klayout/usr/lib64/klayout:$(ROOT)/tools/klayout/usr/lib/klayout
+klayout:
+	@test -n "$(KLAYOUT_PKG)" || { echo "no klayout.org package listed for this distro; set KLAYOUT_PKG" >&2; exit 1; }
+	mkdir -p tools/src
+	test -f tools/src/$(notdir $(KLAYOUT_PKG)) || curl -fsSL -o tools/src/$(notdir $(KLAYOUT_PKG)) \
+		https://www.klayout.org/downloads/$(KLAYOUT_PKG)
+	rm -rf tools/klayout && mkdir -p tools/klayout
+ifneq ($(filter %.deb,$(KLAYOUT_PKG)),)
+	dpkg-deb -x tools/src/$(notdir $(KLAYOUT_PKG)) tools/klayout
+else
+	rpm2cpio tools/src/$(notdir $(KLAYOUT_PKG)) | (cd tools/klayout && cpio -id --quiet)
+endif
+	@missing=$$(LD_LIBRARY_PATH="$(KLAYOUT_LIBS)$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" \
+		ldd tools/klayout/usr/bin/klayout | awk '/not found/ {print $$1}' | sort -u); \
+	test -z "$$missing" || { echo "klayout: install the host packages that provide:" $$missing >&2; exit 1; }
+	bin/klayout -b -v
 endif
 
 # ===========================================================================

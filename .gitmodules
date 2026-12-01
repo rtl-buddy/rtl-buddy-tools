@@ -53,3 +53,11 @@
 	path = boolector
 	url = https://github.com/Boolector/boolector
 	ignore = dirty
+[submodule "magic"]
+	path = magic
+	url = https://github.com/RTimothyEdwards/magic
+	ignore = dirty
+[submodule "netgen"]
+	path = netgen
+	url = https://github.com/RTimothyEdwards/netgen
+	ignore = dirty
