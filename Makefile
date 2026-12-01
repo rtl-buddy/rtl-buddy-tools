@@ -352,60 +352,53 @@ netgen:
 		$(if $(SIGNOFF_RPATH),LDFLAGS=$(SIGNOFF_RPATH))
 	tools/bin/netgen --version
 
-# KLayout is not built here: it needs Qt, Ruby and Python development files.
-# `make klayout` unpacks klayout.org's own build for this host into tools/;
-# bin/klayout runs it.
-#   Darwin: the standard (ST) app bundle for this macOS release (Qt inside
-#     the bundle, the system's Ruby and Python), copied to tools/klayout.app.
-#     For a release not listed below, set KLAYOUT_DMG to the dmg's path under
-#     downloads/MacOS/ (https://www.klayout.de/build.html).
-#   Linux: the RPM (RHEL 8 and 9 families) or deb (Ubuntu) for this distro,
-#     unpacked without root into tools/klayout. Its runtime libraries (Qt 5,
-#     Ruby, Python, libgit2) come from the host's packages; the recipe lists
-#     any that are missing and fails. For another distro, set KLAYOUT_PKG to
-#     the package's path under downloads/.
+# KLayout, built from the release tarball (the repository is large and only
+# the release is needed) into tools/klayout; bin/klayout runs it. It embeds
+# Ruby >= 3.0, which PDK DRC decks such as gf180mcu's need (endless method
+# definitions), and Python. Built without Qt bindings for scripts and
+# without libgit2, so Qt's base module is the only Qt package it needs.
+#   Darwin: brew qt@5, ruby and python@3.11. The klayout dylibs are found
+#     through DYLD_LIBRARY_PATH, which bin/klayout sets.
+#   Linux: the host's Qt 5 development package (qt5-qtbase-devel,
+#     qtbase5-dev) for qmake and headers; Ruby from ~/.local when
+#     install-prereqs-linux.sh built it there (it does when the host has no
+#     Ruby >= 3.0 with headers), else from PATH; Python is uv's CPython
+#     $(SBY_PYTHON), as for sby. The binaries find Ruby's and Python's
+#     libraries by RPATH; the recipe records Python's home in
+#     tools/klayout/pythonhome, which bin/klayout passes to KLayout.
 KLAYOUT_VERSION := 0.30.13
+KLAYOUT_SHA := fe6e937f77f4c50d72500312f439a66b5f4560ab687cbc4469c3814bbdbb0ec9
+KLAYOUT_OPTS := -prefix $(ROOT)/tools/klayout -build $(ROOT)/tools/src/klayout-build \
+	-without-qtbinding -nolibgit2 -j$(JOBS)
 ifeq ($(UNAME),Darwin)
-KLAYOUT_MACOS := $(shell sw_vers -productVersion | cut -d. -f1)
-KLAYOUT_DMG ?= $(strip \
-	$(if $(filter 14,$(KLAYOUT_MACOS)),ST-klayout-$(KLAYOUT_VERSION)-macOS-Sonoma-C32-1-qt5MP-RsysPsys.dmg) \
-	$(if $(filter 15,$(KLAYOUT_MACOS)),ST-klayout-$(KLAYOUT_VERSION)-macOS-Sequoia-C32-1-qt5MP-RsysPsys.dmg) \
-	$(if $(filter 26,$(KLAYOUT_MACOS)),ARM64/arm64ST-klayout-$(KLAYOUT_VERSION)-macOS-Tahoe-C32-1-qt5MP-RsysPsys.dmg) \
-	$(if $(filter 27,$(KLAYOUT_MACOS)),ARM64/arm64ST-klayout-$(KLAYOUT_VERSION)-macOS-GoldenGate-C32-1-qt5MP-RsysPsys.dmg))
-klayout:
-	@test -n "$(KLAYOUT_DMG)" || { echo "no KLayout $(KLAYOUT_VERSION) bundle listed for macOS $(KLAYOUT_MACOS); set KLAYOUT_DMG" >&2; exit 1; }
-	mkdir -p tools/src
-	test -f tools/src/$(notdir $(KLAYOUT_DMG)) || curl -fsSL -o tools/src/$(notdir $(KLAYOUT_DMG)) \
-		https://www.klayout.org/downloads/MacOS/$(KLAYOUT_DMG)
-	set -e; mnt=$$(mktemp -d); \
-	hdiutil attach -quiet -nobrowse -readonly -mountpoint $$mnt tools/src/$(notdir $(KLAYOUT_DMG)); \
-	rm -rf tools/klayout.app; cp -R $$mnt/klayout.app tools/ || { hdiutil detach -quiet $$mnt; exit 1; }; \
-	hdiutil detach -quiet $$mnt
-	bin/klayout -b -v
+KLAYOUT_QMAKE  ?= $(BREW)/opt/qt@5/bin/qmake
+KLAYOUT_RUBY   ?= $(BREW)/opt/ruby/bin/ruby
+KLAYOUT_PYTHON ?= $(BREW)/opt/python@3.11/bin/python3.11
+KLAYOUT_ENV    := LDFLAGS=-headerpad_max_install_names
+KLAYOUT_SHASUM := shasum -a 256
 else
-KLAYOUT_PKG ?= $(shell . /etc/os-release 2>/dev/null; \
-	case "$$ID:$${VERSION_ID%%.*}" in \
-	(rocky:8|rhel:8|almalinux:8|centos:8) echo CentOS_8/klayout-$(KLAYOUT_VERSION)-0.x86_64.rpm ;; \
-	(rocky:9|rhel:9|almalinux:9) echo RockyLinux_9/klayout-$(KLAYOUT_VERSION)-0.x86_64.rpm ;; \
-	(ubuntu:*) echo Ubuntu-$${VERSION_ID%%.*}/klayout_$(KLAYOUT_VERSION)-1_amd64.deb ;; \
-	esac)
-KLAYOUT_LIBS := $(ROOT)/tools/klayout/usr/lib64/klayout:$(ROOT)/tools/klayout/usr/lib/klayout
+KLAYOUT_QMAKE  ?= $(firstword $(shell command -v qmake-qt5 qmake 2>/dev/null))
+KLAYOUT_RUBY   ?= $(firstword $(wildcard $(HOME)/.local/bin/ruby) $(shell command -v ruby 2>/dev/null))
+KLAYOUT_PYTHON ?= $(shell uv python find $(SBY_PYTHON) 2>/dev/null)
+KLAYOUT_ENV    :=
+KLAYOUT_SHASUM := sha256sum
+endif
 klayout:
-	@test -n "$(KLAYOUT_PKG)" || { echo "no klayout.org package listed for this distro; set KLAYOUT_PKG" >&2; exit 1; }
+	@test -n "$(KLAYOUT_QMAKE)" || { echo "klayout: no qmake; install Qt 5's development package" >&2; exit 1; }
+	@test -n "$(KLAYOUT_RUBY)" && $(KLAYOUT_RUBY) -e 'exit(RUBY_VERSION >= "3.0" ? 0 : 1)' \
+		|| { echo "klayout: needs Ruby >= 3.0 (install-prereqs-linux.sh builds one)" >&2; exit 1; }
 	mkdir -p tools/src
-	test -f tools/src/$(notdir $(KLAYOUT_PKG)) || curl -fsSL -o tools/src/$(notdir $(KLAYOUT_PKG)) \
-		https://www.klayout.org/downloads/$(KLAYOUT_PKG)
-	rm -rf tools/klayout && mkdir -p tools/klayout
-ifneq ($(filter %.deb,$(KLAYOUT_PKG)),)
-	dpkg-deb -x tools/src/$(notdir $(KLAYOUT_PKG)) tools/klayout
-else
-	rpm2cpio tools/src/$(notdir $(KLAYOUT_PKG)) | (cd tools/klayout && cpio -id --quiet)
-endif
-	@missing=$$(LD_LIBRARY_PATH="$(KLAYOUT_LIBS)$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" \
-		ldd tools/klayout/usr/bin/klayout | awk '/not found/ {print $$1}' | sort -u); \
-	test -z "$$missing" || { echo "klayout: install the host packages that provide:" $$missing >&2; exit 1; }
+	test -f tools/src/klayout-$(KLAYOUT_VERSION).tar.gz || curl -fsSL -o tools/src/klayout-$(KLAYOUT_VERSION).tar.gz \
+		https://github.com/KLayout/klayout/archive/refs/tags/v$(KLAYOUT_VERSION).tar.gz
+	echo "$(KLAYOUT_SHA)  tools/src/klayout-$(KLAYOUT_VERSION).tar.gz" | $(KLAYOUT_SHASUM) -c --quiet -
+	rm -rf tools/src/klayout-$(KLAYOUT_VERSION) tools/src/klayout-build tools/klayout
+	tar -C tools/src -xzf tools/src/klayout-$(KLAYOUT_VERSION).tar.gz
+	cd tools/src/klayout-$(KLAYOUT_VERSION) && $(KLAYOUT_ENV) ./build.sh -qmake $(KLAYOUT_QMAKE) \
+		-ruby $(KLAYOUT_RUBY) -python $(KLAYOUT_PYTHON) $(KLAYOUT_OPTS) \
+		-rpath "$(ROOT)/tools/klayout $$($(KLAYOUT_RUBY) -e 'print RbConfig::CONFIG["libdir"]') \
+			$$($(KLAYOUT_PYTHON) -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
+	$(KLAYOUT_PYTHON) -c 'import sys; print(sys.base_prefix)' > tools/klayout/pythonhome
 	bin/klayout -b -v
-endif
 
 # ===========================================================================
 # openXC7 — open FPGA toolchain (OPTIONAL; not built by `all`).

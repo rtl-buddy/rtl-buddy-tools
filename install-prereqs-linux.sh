@@ -1,11 +1,11 @@
 #!/bin/bash
 # install-prereqs-linux.sh — user-space installs of the deps that brew provides
 # on macOS (README "brew install" line) but Rocky 8 lacks, into $PREFIX.
-# Covers: build deps (bison, flex, gperf, readline, Tcl, help2man), iverilog,
-# lcov, yaml-cpp. The solvers are pinned by the Makefile, not here: yices and
+# Covers: build deps (bison, flex, gperf, readline, Tcl, Ruby, help2man),
+# iverilog, lcov, yaml-cpp. The solvers are pinned by the Makefile, not here: yices and
 # boolector are submodules, z3 is the z3-solver wheel in sby-venv.
-# Not handled: gtkwave/graphviz (system),
-# klayout (no root; install separately if rb pnr GDS export is needed).
+# Not handled: gtkwave/graphviz (system), Qt 5 development files for
+# `make klayout` (qt5-qtbase-devel).
 set -uo pipefail
 PREFIX="${PREFIX:-$HOME/.local}"
 SRC="$PREFIX/src"
@@ -55,10 +55,10 @@ fi
 if ! command -v iverilog >/dev/null; then
   log iverilog
   cd "$SRC"
-  [ -d iverilog ] || git clone --depth 1 -b v12_0 https://github.com/steveicarus/iverilog
-  cd iverilog
+  [ -d iverilog-13 ] || git clone --depth 1 -b v13_0 https://github.com/steveicarus/iverilog iverilog-13
+  cd iverilog-13
   sh autoconf.sh >/dev/null 2>&1
-  ./configure --prefix="$PREFIX" >/dev/null && make -j"$JOBS" >/dev/null && make install >/dev/null || { echo "iverilog FAILED"; fail=1; }
+  ./configure --prefix="$PREFIX" CFLAGS="-O2 -std=gnu17" >/dev/null && make -j"$JOBS" >/dev/null && make install >/dev/null || { echo "iverilog FAILED"; fail=1; }
 fi
 
 # --- lcov (1.16: no extra perl-module deps, matches verilator coverage flow) ---
@@ -121,6 +121,17 @@ if ! has_pc tcl; then
   ./configure --prefix="$PREFIX" --enable-shared --enable-threads >/dev/null \
     && make -j"$JOBS" >/dev/null \
     && make install-binaries install-libraries install-headers >/dev/null || { echo "tcl FAILED"; fail=1; }
+fi
+
+# --- Ruby >= 3.0 with headers (`make klayout`; Rocky 8 ships 2.5) ---
+if ! ruby -e 'require "rbconfig"; exit(RUBY_VERSION >= "3.0" && File.exist?(File.join(RbConfig::CONFIG["rubyhdrdir"], "ruby.h")) ? 0 : 1)' 2>/dev/null; then
+  log ruby
+  cd "$SRC"
+  curl -fsSLO https://cache.ruby-lang.org/pub/ruby/3.4/ruby-3.4.9.tar.gz
+  echo "7bb4d4f5e807cc27251d14d9d6086d182c5b25875191e44ab15b709cd7a7dd9c  ruby-3.4.9.tar.gz" | sha256sum -c --quiet - \
+    && tar xf ruby-3.4.9.tar.gz && cd ruby-3.4.9 \
+    && ./configure --prefix="$PREFIX" --enable-shared --disable-install-doc >/dev/null \
+    && make -j"$JOBS" >/dev/null && make install >/dev/null || { echo "ruby FAILED"; fail=1; }
 fi
 
 log "done (fail=$fail)"
