@@ -364,7 +364,9 @@ netgen:
 #     install-prereqs-linux.sh built it there (it does when the host has no
 #     Ruby >= 3.0 with headers), else from PATH; Python is uv's CPython
 #     $(SBY_PYTHON), as for sby. The binaries find Ruby's and Python's
-#     libraries by RPATH; the recipe records Python's home in
+#     libraries, and the compiler's libstdc++ (a gcc newer than the
+#     system's needs a newer one than /usr/lib64 has), by RPATH; the
+#     recipe records Python's home in
 #     tools/klayout/pythonhome, which bin/klayout passes to KLayout.
 KLAYOUT_VERSION := 0.30.13
 KLAYOUT_SHA := fe6e937f77f4c50d72500312f439a66b5f4560ab687cbc4469c3814bbdbb0ec9
@@ -376,12 +378,14 @@ KLAYOUT_RUBY   ?= $(BREW)/opt/ruby/bin/ruby
 KLAYOUT_PYTHON ?= $(BREW)/opt/python@3.11/bin/python3.11
 KLAYOUT_ENV    := LDFLAGS=-headerpad_max_install_names
 KLAYOUT_SHASUM := shasum -a 256
+KLAYOUT_CXXLIB :=
 else
 KLAYOUT_QMAKE  ?= $(firstword $(shell command -v qmake-qt5 qmake 2>/dev/null))
 KLAYOUT_RUBY   ?= $(firstword $(wildcard $(HOME)/.local/bin/ruby) $(shell command -v ruby 2>/dev/null))
 KLAYOUT_PYTHON ?= $(shell uv python find $(SBY_PYTHON) 2>/dev/null)
 KLAYOUT_ENV    :=
 KLAYOUT_SHASUM := sha256sum
+KLAYOUT_CXXLIB := $(dir $(realpath $(shell $(or $(CXX),g++) -print-file-name=libstdc++.so)))
 endif
 klayout:
 	@test -n "$(KLAYOUT_QMAKE)" || { echo "klayout: no qmake; install Qt 5's development package" >&2; exit 1; }
@@ -395,7 +399,7 @@ klayout:
 	tar -C tools/src -xzf tools/src/klayout-$(KLAYOUT_VERSION).tar.gz
 	cd tools/src/klayout-$(KLAYOUT_VERSION) && $(KLAYOUT_ENV) ./build.sh -qmake $(KLAYOUT_QMAKE) \
 		-ruby $(KLAYOUT_RUBY) -python $(KLAYOUT_PYTHON) $(KLAYOUT_OPTS) \
-		-rpath "$(ROOT)/tools/klayout $$($(KLAYOUT_RUBY) -e 'print RbConfig::CONFIG["libdir"]') \
+		-rpath "$(ROOT)/tools/klayout $(KLAYOUT_CXXLIB) $$($(KLAYOUT_RUBY) -e 'print RbConfig::CONFIG["libdir"]') \
 			$$($(KLAYOUT_PYTHON) -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
 	$(KLAYOUT_PYTHON) -c 'import sys; print(sys.base_prefix)' > tools/klayout/pythonhome
 	bin/klayout -b -v
