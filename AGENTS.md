@@ -29,9 +29,11 @@ Makefile                  # the build recipe per tool — the source of truth
                           #   (recipes branch on `uname -s`: Darwin / Linux)
 bin/                      # committed relative symlinks to every built binary
 <submodules>              # yosys, yosys-slang, verilator, surfer, sby, verible, OpenROAD, veridian
+                          #   + OPTIONAL sign-off: magic, netgen (KLayout: release tarball)
                           #   + OPTIONAL openXC7: nextpnr-xilinx, prjxray, prjxray-db
-tools/                    # gitignored install prefix (verilator, sby, verible, openXC7 chipdb)
-                          #   + tools/src: cached verible linux-static release tarball
+tools/                    # gitignored install prefix (verilator, sby, verible, magic, netgen,
+                          #   klayout, openXC7 chipdb)
+                          #   + tools/src: cached verible and KLayout release tarballs
 sby-venv/                 # gitignored python venv for the sby and yosys-witness launchers
 openxc7-venv/             # gitignored python venv (prjxray reqs) for fasm2frames
 install-prereqs-linux.sh  # Linux: user-space deps brew provides on macOS (-> ~/.local)
@@ -134,6 +136,19 @@ commit, generalize, or delete them.
     old and new revision, side by side. Builds of different commits can report
     the same version number, so compare `yices-smt2 --version`'s `Revision:`
     line when checking an install.
+
+12. **The sign-off tools (KLayout, Magic, Netgen) follow LibreLane.** Their
+    versions are the ones fossi-foundation/nix-eda builds at the revision
+    LibreLane pins, so `rb signoff` and LibreLane-based prechecks run the
+    same tools; move them together with that pin. Magic and Netgen are batch
+    builds (Tcl, no Tk/X11): their launchers need `-dnull -noconsole`
+    (magic) and `-batch` or `-noconsole` (netgen). KLayout must embed Ruby
+    >= 3.0: the gf180mcu DRC deck uses endless method definitions, so a
+    KLayout on Ruby 2.x (the CentOS 8 RPM, macOS system-Ruby bundles) fails
+    with a SyntaxError before checking anything. Netgen's link fails when
+    `LD_RUN_PATH` is in the environment (its defs.mak reuses the name for a
+    `-Wl,-rpath` flag), so the recipe unsets it. Validate a change with the
+    PDK checks in README.md's Validation section.
 
 ## Validation procedure (run before committing any pin change)
 
