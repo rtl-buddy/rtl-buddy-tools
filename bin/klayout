@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs the KLayout that `make klayout` built into tools/klayout.
+root="$(dirname "$(realpath "$0")")/.."
+k="$root/tools/klayout"
+if [ "$(uname -s)" = Darwin ]; then
+  DYLD_LIBRARY_PATH="$k${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+  export DYLD_LIBRARY_PATH
+  exec "$k/klayout.app/Contents/MacOS/klayout" "$@"
+fi
+# The embedded Python finds its standard library through KLAYOUT_PYTHONHOME.
+[ -f "$k/pythonhome" ] && KLAYOUT_PYTHONHOME="$(cat "$k/pythonhome")" && export KLAYOUT_PYTHONHOME
+# Without a display, Qt's offscreen platform lets batch runs (-b, -zz) start.
+if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
+  export QT_QPA_PLATFORM
+fi
+exec "$k/klayout" "$@"

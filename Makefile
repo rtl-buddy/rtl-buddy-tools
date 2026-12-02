@@ -44,6 +44,7 @@ VMAKE ?= $(MAKE)
 endif
 
 .PHONY: all yosys yosys-slang yices boolector verilator surfer veridian sby verible openroad \
+        signoff klayout magic netgen \
         openxc7 openxc7-boost openxc7-nextpnr openxc7-prjxray openxc7-chipdb
 
 all: yosys yosys-slang yices boolector verilator surfer veridian sby verible openroad
@@ -52,6 +53,9 @@ all: yosys yosys-slang yices boolector verilator surfer veridian sby verible ope
 # per-part nextpnr chipdb) is OPTIONAL and intentionally NOT part of `all`:
 # `make` / `make all` never build it. Build it on demand with `make
 # openxc7`. See the openXC7 section near the end of this file.
+#
+# `signoff` (KLayout, Magic, Netgen) is OPTIONAL too and not part of `all`;
+# see the sign-off section below.
 
 # yosys >= 0.67 builds with CMake only. Installed into tools/ (bin/, share/yosys/)
 # so yosys-config reports real include/data dirs and yosys-smtbmc finds its
@@ -287,6 +291,118 @@ verible:
 	tar -C tools/src -xzf tools/src/$$tb; \
 	install tools/src/verible-$$tag/bin/* tools/bin/
 endif
+
+# ===========================================================================
+# Physical sign-off tools (OPTIONAL; not built by `all`): KLayout DRC, Magic
+# DRC and extraction, Netgen LVS.
+#
+#   make signoff                 # klayout magic netgen
+#
+# Versions are the ones LibreLane's Nix environment builds (fossi-foundation/
+# nix-eda at the revision LibreLane pins), so `rb signoff` and LibreLane-based
+# prechecks run the same tools.
+#
+# Magic and Netgen are batch builds: Tcl interpreter, no Tk, X11, OpenGL or
+# Cairo. They run as `magic -dnull -noconsole` and `netgen -batch` (or
+# `netgen -noconsole`); without those flags their launchers start Tk's
+# console and fail. KLayout is the layout viewer. Tcl comes from brew
+# tcl-tk@8 on macOS; on Linux from ~/.local when install-prereqs-linux.sh
+# built it there, else from the system's tcl-devel.
+signoff: klayout magic netgen
+
+, := ,
+ifeq ($(UNAME),Darwin)
+SIGNOFF_TCL := --with-tcl=$(BREW)/opt/tcl-tk@8/lib --with-tcllibs=$(BREW)/opt/tcl-tk@8/lib \
+	--with-tclincls=$(BREW)/opt/tcl-tk@8/include/tcl-tk
+SIGNOFF_ENV := PATH="$(BREW)/opt/gnu-sed/libexec/gnubin:$(BREW)/bin:$$PATH" \
+	CFLAGS="-O2 -Wno-error=implicit-function-declaration"
+SIGNOFF_RPATH :=
+else
+SIGNOFF_TCLDIR := $(if $(wildcard $(HOME)/.local/lib/tclConfig.sh),$(HOME)/.local/lib)
+SIGNOFF_TCL := $(if $(SIGNOFF_TCLDIR),--with-tcl=$(SIGNOFF_TCLDIR) --with-tcllibs=$(SIGNOFF_TCLDIR) \
+	--with-tclincls=$(HOME)/.local/include)
+SIGNOFF_ENV :=
+SIGNOFF_RPATH := $(if $(SIGNOFF_TCLDIR),-Wl$(,)-rpath$(,)$(SIGNOFF_TCLDIR))
+endif
+
+# tools/bin/magic (the launcher script) pins CAD_ROOT to this install, as
+# nix-eda's build does, so a CAD_ROOT in the caller's environment cannot
+# point it at another Magic's startup scripts.
+magic:
+	cd magic && $(SIGNOFF_ENV) ./configure --prefix=$(ROOT)/tools $(SIGNOFF_TCL) \
+		--without-tk --without-x --with-opengl=no --with-cairo=no \
+		$(if $(SIGNOFF_RPATH),LDFLAGS=$(SIGNOFF_RPATH))
+	$(SIGNOFF_ENV) $(MAKE) -C magic -j$(JOBS)
+	$(SIGNOFF_ENV) $(MAKE) -C magic install
+	{ head -n 1 tools/bin/magic; echo "export CAD_ROOT='$(ROOT)/tools/lib'"; \
+		tail -n +2 tools/bin/magic; } > tools/bin/magic.tmp
+	mv tools/bin/magic.tmp tools/bin/magic && chmod 755 tools/bin/magic
+	tools/bin/magic --version
+
+# Netgen's configure ignores LDFLAGS, so the RPATH goes on the make command
+# line. Its defs.mak sets LD_RUN_PATH to a -Wl,-rpath flag; with LD_RUN_PATH
+# also in the environment (site-env.sh) make exports that flag to the
+# linker, which reads it as a directory and fails, hence `env -u`.
+netgen:
+	cd netgen && $(SIGNOFF_ENV) ./configure --prefix=$(ROOT)/tools $(SIGNOFF_TCL) \
+		--with-tk=no --without-x
+	env -u LD_RUN_PATH $(SIGNOFF_ENV) $(MAKE) -C netgen -j$(JOBS) \
+		$(if $(SIGNOFF_RPATH),LDFLAGS=$(SIGNOFF_RPATH))
+	env -u LD_RUN_PATH $(SIGNOFF_ENV) $(MAKE) -C netgen install \
+		$(if $(SIGNOFF_RPATH),LDFLAGS=$(SIGNOFF_RPATH))
+	tools/bin/netgen --version
+
+# KLayout, built from the release tarball (the repository is large and only
+# the release is needed) into tools/klayout; bin/klayout runs it. It embeds
+# Ruby >= 3.0, which PDK DRC decks such as gf180mcu's need (endless method
+# definitions), and Python. Built without Qt bindings for scripts and
+# without libgit2, so Qt's base module is the only Qt package it needs.
+#   Darwin: brew qt@5, ruby and python@3.11. The klayout dylibs are found
+#     through DYLD_LIBRARY_PATH, which bin/klayout sets.
+#   Linux: the host's Qt 5 development package (qt5-qtbase-devel,
+#     qtbase5-dev) for qmake and headers; Ruby from ~/.local when
+#     install-prereqs-linux.sh built it there (it does when the host has no
+#     Ruby >= 3.0 with headers), else from PATH; Python is uv's CPython
+#     $(SBY_PYTHON), as for sby. The binaries find Ruby's and Python's
+#     libraries, and the compiler's libstdc++ (a gcc newer than the
+#     system's needs a newer one than /usr/lib64 has), by RPATH; the
+#     recipe records Python's home in
+#     tools/klayout/pythonhome, which bin/klayout passes to KLayout.
+KLAYOUT_VERSION := 0.30.13
+KLAYOUT_SHA := fe6e937f77f4c50d72500312f439a66b5f4560ab687cbc4469c3814bbdbb0ec9
+KLAYOUT_OPTS := -prefix $(ROOT)/tools/klayout -build $(ROOT)/tools/src/klayout-build \
+	-without-qtbinding -nolibgit2 -j$(JOBS)
+ifeq ($(UNAME),Darwin)
+KLAYOUT_QMAKE  ?= $(BREW)/opt/qt@5/bin/qmake
+KLAYOUT_RUBY   ?= $(BREW)/opt/ruby/bin/ruby
+KLAYOUT_PYTHON ?= $(BREW)/opt/python@3.11/bin/python3.11
+KLAYOUT_ENV    := LDFLAGS=-headerpad_max_install_names
+KLAYOUT_SHASUM := shasum -a 256
+KLAYOUT_CXXLIB :=
+else
+KLAYOUT_QMAKE  ?= $(firstword $(shell command -v qmake-qt5 qmake 2>/dev/null))
+KLAYOUT_RUBY   ?= $(firstword $(wildcard $(HOME)/.local/bin/ruby) $(shell command -v ruby 2>/dev/null))
+KLAYOUT_PYTHON ?= $(shell uv python find $(SBY_PYTHON) 2>/dev/null)
+KLAYOUT_ENV    :=
+KLAYOUT_SHASUM := sha256sum
+KLAYOUT_CXXLIB := $(dir $(realpath $(shell $(or $(CXX),g++) -print-file-name=libstdc++.so)))
+endif
+klayout:
+	@test -n "$(KLAYOUT_QMAKE)" || { echo "klayout: no qmake; install Qt 5's development package" >&2; exit 1; }
+	@test -n "$(KLAYOUT_RUBY)" && $(KLAYOUT_RUBY) -e 'exit(RUBY_VERSION >= "3.0" ? 0 : 1)' \
+		|| { echo "klayout: needs Ruby >= 3.0 (install-prereqs-linux.sh builds one)" >&2; exit 1; }
+	mkdir -p tools/src
+	test -f tools/src/klayout-$(KLAYOUT_VERSION).tar.gz || curl -fsSL -o tools/src/klayout-$(KLAYOUT_VERSION).tar.gz \
+		https://github.com/KLayout/klayout/archive/refs/tags/v$(KLAYOUT_VERSION).tar.gz
+	echo "$(KLAYOUT_SHA)  tools/src/klayout-$(KLAYOUT_VERSION).tar.gz" | $(KLAYOUT_SHASUM) -c --quiet -
+	rm -rf tools/src/klayout-$(KLAYOUT_VERSION) tools/src/klayout-build tools/klayout
+	tar -C tools/src -xzf tools/src/klayout-$(KLAYOUT_VERSION).tar.gz
+	cd tools/src/klayout-$(KLAYOUT_VERSION) && $(KLAYOUT_ENV) ./build.sh -qmake $(KLAYOUT_QMAKE) \
+		-ruby $(KLAYOUT_RUBY) -python $(KLAYOUT_PYTHON) $(KLAYOUT_OPTS) \
+		-rpath "$(ROOT)/tools/klayout $(KLAYOUT_CXXLIB) $$($(KLAYOUT_RUBY) -e 'print RbConfig::CONFIG["libdir"]') \
+			$$($(KLAYOUT_PYTHON) -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
+	$(KLAYOUT_PYTHON) -c 'import sys; print(sys.base_prefix)' > tools/klayout/pythonhome
+	bin/klayout -b -v
 
 # ===========================================================================
 # openXC7 — open FPGA toolchain (OPTIONAL; not built by `all`).

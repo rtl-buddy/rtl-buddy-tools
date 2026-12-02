@@ -17,6 +17,8 @@ cd rtl-buddy-tools
 brew install bison flex cmake llvm boost eigen spdlog or-tools tcl-tk@8 swig \
              gtkwave graphviz lcov icarus-verilog gmp gperf autoconf pkgconf \
              uv make bazelisk
+# optional, for `make signoff` (KLayout, Magic, Netgen):
+brew install qt@5 ruby python@3.11 gnu-sed
 # bazelisk is required by `make verible` (bazel source build; the Makefile
 # pins the bazel version verible's own CI uses via USE_BAZEL_VERSION)
 # brew `make` (GNU make 4.x) is required by `make verilator`: Apple's make
@@ -29,6 +31,7 @@ brew install bison flex cmake llvm boost eigen spdlog or-tools tcl-tk@8 swig \
 # gmp/gperf/autoconf: `make yices` (pinned source build, GMP linked statically).
 # pkgconf: yosys's CMake finds readline, Tcl (tcl-tk@8) and libffi through
 # pkg-config only; without it yosys builds with Tcl off.
+# tcl-tk@8 is also the Tcl that Magic and Netgen build against.
 # Do not also `brew install yices2`: the pinned build must win on PATH.
 # z3 is not from brew either: `make sby` pins it (z3-solver wheel, bin/z3).
 # Rust toolchain (surfer, veridian): https://rustup.rs
@@ -46,9 +49,11 @@ source env-macos.zsh  # puts bin/ on PATH, unsets VERILATOR_ROOT,
 ## Quick start (Linux — validated on Rocky 8.10, no root)
 
 Assumes a toolchain with gcc >= 12 and cmake >= 3.28 on PATH (Yosys 0.71's minimum) (e.g. via
-`module load gcc cmake`) plus system `zlib-devel libffi-devel`. Everything
-else installs to `~/.local` / `~/.cargo` (readline and Tcl too, when
-`readline-devel` / `tcl-devel` are absent; yices builds its own static GMP):
+`module load gcc cmake`) plus system `zlib-devel libffi-devel`, and
+`qt5-qtbase-devel` for `make klayout`. Everything else installs to
+`~/.local` / `~/.cargo` (readline, Tcl and Ruby too, when `readline-devel` /
+`tcl-devel` / a Ruby 3 with headers are absent; yices builds its own static
+GMP):
 
 ```sh
 git clone --recursive https://github.com/rtl-buddy/rtl-buddy-tools.git
@@ -56,8 +61,8 @@ cd rtl-buddy-tools
 
 # Rust toolchain (surfer, veridian):
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-# bison 3.8, flex, gperf, readline, Tcl, help2man, yaml-cpp, iverilog, lcov,
-# gmake alias:
+# bison 3.8, flex, gperf, readline, Tcl, Ruby 3.4, help2man, yaml-cpp,
+# iverilog, lcov, gmake alias:
 ./install-prereqs-linux.sh
 # OpenROAD's boost/eigen/lemon/cudd/or-tools/swig deps (once):
 #   cd OpenROAD && ./etc/DependencyInstaller.sh -common -prefix=$HOME/.local && cd ..
@@ -84,8 +89,8 @@ Linux notes:
   verible` is no longer used.
 - `env-linux.sh` also unsets `VERILATOR_ROOT`, which site verilator modules
   export and which would misdirect this repo's verilator wrapper.
-- klayout is not installed (needs root or an AppImage); `rb pnr --gds/--png`
-  streamout is unavailable until it is.
+- `make klayout` needs Qt 5's development files (`qt5-qtbase-devel`), which
+  install-prereqs-linux.sh does not provide.
 - `rb wave` works headless two ways: surfer's `--headless` mode renders
   waveform PNGs with no display at all (`surfer --headless -c <cmds> f.fst`
   with an `export_wave out.png W H` command — see
@@ -113,9 +118,37 @@ Verify with rtl_buddy: `rb tool-check`.
 | `verible` | chipsalliance/verible | `v0.0-4148-g1ea007ec` | upstream release pin (no fork). One version everywhere for `rb verible`/`rb hier`/xeno CST parsing, instead of a drifting brew install (macOS) + site module (Linux). macOS: bazel source build; Linux: the official linux-static release binary for the same tag (site machines have no bazel/root) |
 | `OpenROAD` | The-OpenROAD-Project/OpenROAD | `731f8ff5a4` (26Q2+911) | the bare `26Q2` tag crashes `rb power` static/dynamic on macOS; this is the validated commit |
 | `veridian` | rtl-buddy/veridian | branch `rtl-buddy` (`342c179`: upstream master `0c5776a` + patches) | upstream has no release tags, and its master no longer builds: rustc 1.100 rejects its `sv-parser` 0.8 dependency (E0659). The fork moves to `sv-parser` 0.13 and fixes the parse-recovery loop, which never ended with the newer parser's error positions and dropped a module when the last edit was not the cause of the error |
+| `magic` | RTimothyEdwards/magic | `8.3.706` (`1d42dfcdf`) | OPTIONAL (`make signoff`) — DRC and extraction for `rb signoff`; the version LibreLane's Nix environment (nix-eda) builds. Batch build: Tcl, no Tk or X11 |
+| `netgen` | RTimothyEdwards/netgen | `1.5.331` (`710033877`) | OPTIONAL (`make signoff`) — LVS for `rb signoff`; nix-eda's version. Batch build: Tcl, no Tk or X11 |
+| KLayout (no submodule) | KLayout/klayout release tarball | `0.30.13` | OPTIONAL (`make signoff`) — DRC, GDS stream-out and layout viewing; nix-eda's version. Built with Ruby >= 3.0, which PDK DRC decks such as gf180mcu's need |
 | `nextpnr-xilinx` | openXC7/nextpnr-xilinx | `f681eb3a` | OPTIONAL — open FPGA place-and-route for `rb fpga tool: openxc7`; pin matches the openXC7 toolchain-installer's validated ref |
 | `prjxray` | openXC7/prjxray | `ce065d47` | OPTIONAL — `fasm2frames`/`xc7frames2bit` for openXC7 bitstreams; installer-validated ref |
 | `prjxray-db` | openXC7/prjxray-db | `0.8.2` | OPTIONAL — Xilinx 7-series bitstream database root (`$PRJXRAY_DB_DIR`) |
+
+### Optional: physical sign-off tools
+
+KLayout, Magic and Netgen are **not** built by `make all`. Build them with:
+
+```bash
+make signoff          # or: make klayout magic netgen
+```
+
+They are the versions LibreLane's Nix environment builds (fossi-foundation/
+nix-eda at the revision LibreLane pins), so `rb signoff` and LibreLane-based
+prechecks run the same tools.
+
+- **Magic and Netgen** are batch builds: Tcl interpreter, no Tk, X11, OpenGL or
+  Cairo. Run them as `magic -dnull -noconsole` and `netgen -batch` (or
+  `netgen -noconsole`); without those flags their launchers start Tk's console
+  and fail. Tcl comes from brew `tcl-tk@8` on macOS and from `~/.local` or the
+  system's `tcl-devel` on Linux. `tools/bin/magic` pins `CAD_ROOT` to this
+  install.
+- **KLayout** is built from the release tarball against Qt 5, Ruby >= 3.0 and
+  Python, without Qt bindings for scripts and without libgit2. macOS uses brew
+  `qt@5`, `ruby` and `python@3.11`; Linux uses the host's `qt5-qtbase-devel`,
+  Ruby from `~/.local` (install-prereqs-linux.sh) or `PATH`, and uv's CPython
+  3.11. Without a display, `bin/klayout` selects Qt's offscreen platform, so
+  `klayout -b` and `-zz` runs need no X server.
 
 ### Optional: openXC7 FPGA toolchain
 
@@ -168,8 +201,8 @@ openXC7 binaries pick it up, exactly as for every other tool here.
 Non-submodule dirs created by the build (gitignored):
 
 - `tools/` — install prefix for yosys, yices, boolector, verilator
-  (`make install`), sby, and the openXC7 nextpnr chipdb
-  (`tools/share/nextpnr/chipdb/`).
+  (`make install`), sby, magic, netgen, klayout (`tools/klayout/`), and the
+  openXC7 nextpnr chipdb (`tools/share/nextpnr/chipdb/`).
 - `sby-venv/` — python venv (click) backing the sby and yosys-witness launchers.
 - `openxc7-venv/` — python venv (prjxray requirements) backing `fasm2frames`.
 
@@ -185,7 +218,6 @@ older rtl_buddy, point the project config (`plugin-path` /
 
 ## Not managed here
 
-- klayout — install the [app bundle](https://www.klayout.de/build.html).
 - iverilog, graphviz, gtkwave, lcov, marimo — homebrew
   (covered by the brew line above). yices, boolector and z3 are pinned here.
 - rtl-buddy-view / rtl-buddy-cdc / rtl-buddy-axi-profiler / info-process —
@@ -210,3 +242,6 @@ Every pin in this repo was validated end-to-end against
 and an internal AI project: `rb tool-check`, `rb test`, `rb synth`
 (verilog + slang frontends, generic + tech-mapped), `rb cdc`, `rb fpv`,
 `rb pnr`, `rb power`, `rb hier`, `rb wave`. See AGENTS.md for the procedure.
+The sign-off tools are checked against the gf180mcuD PDK instead: Magic DRC
+and extraction of a standard cell, Netgen LVS of that extraction against the
+cell's netlist, and KLayout running the PDK's `gf180mcu.drc` deck.
