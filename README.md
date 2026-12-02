@@ -112,7 +112,7 @@ Verify with rtl_buddy: `rb tool-check`.
 | `sby` | YosysHQ/sby | `v0.66` | official release. Its venv also pins `z3-solver==5.1.0.0`, whose `z3` binary is `bin/z3` |
 | `verible` | chipsalliance/verible | `v0.0-4148-g1ea007ec` | upstream release pin (no fork). One version everywhere for `rb verible`/`rb hier`/xeno CST parsing, instead of a drifting brew install (macOS) + site module (Linux). macOS: bazel source build; Linux: the official linux-static release binary for the same tag (site machines have no bazel/root) |
 | `OpenROAD` | The-OpenROAD-Project/OpenROAD | `731f8ff5a4` (26Q2+911) | the bare `26Q2` tag crashes `rb power` static/dynamic on macOS; this is the validated commit |
-| `veridian` | vivekmalneedi/veridian | master | upstream has no release tags |
+| `veridian` | rtl-buddy/veridian | branch `rtl-buddy` (`342c179`: upstream master `0c5776a` + patches) | upstream has no release tags, and its master no longer builds: rustc 1.100 rejects its `sv-parser` 0.8 dependency (E0659). The fork moves to `sv-parser` 0.13 and fixes the parse-recovery loop, which never ended with the newer parser's error positions and dropped a module when the last edit was not the cause of the error |
 | `nextpnr-xilinx` | openXC7/nextpnr-xilinx | `f681eb3a` | OPTIONAL — open FPGA place-and-route for `rb fpga tool: openxc7`; pin matches the openXC7 toolchain-installer's validated ref |
 | `prjxray` | openXC7/prjxray | `ce065d47` | OPTIONAL — `fasm2frames`/`xc7frames2bit` for openXC7 bitstreams; installer-validated ref |
 | `prjxray-db` | openXC7/prjxray-db | `0.8.2` | OPTIONAL — Xilinx 7-series bitstream database root (`$PRJXRAY_DB_DIR`) |
