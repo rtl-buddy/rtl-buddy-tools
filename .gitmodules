@@ -24,8 +24,9 @@
 	ignore = dirty
 [submodule "veridian"]
 	path = veridian
-	url = https://github.com/vivekmalneedi/veridian
+	url = https://github.com/rtl-buddy/veridian
 	ignore = dirty
+	branch = rtl-buddy
 [submodule "OpenROAD"]
 	path = OpenROAD
 	url = https://github.com/The-OpenROAD-Project/OpenROAD
