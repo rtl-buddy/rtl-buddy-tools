@@ -1,6 +1,8 @@
 # RTL Buddy tools
 
-RTL Buddy (`rb`) calls external programs to simulate, synthesize and verify RTL. This repository builds a specific set of those programs on macOS and Linux. For example, it builds Yosys and compiles its SystemVerilog plugin against that installation, then gives `rb` the path to that plugin. Install `rb` itself in your project with `uv add rtl_buddy`. For the tools and version ranges each workflow supports, see the [RTL Buddy installation guide](https://rtl-buddy.github.io/rtl_buddy/latest/install/#external-tools-by-feature).
+RTL Buddy (`rb`) calls external programs to simulate, synthesize and verify RTL. This repository pins a set of those tools and provides build recipes for macOS and Linux. The Linux recipes have been tested with the pinned versions on Rocky Linux 8.10.
+
+You can use the recipes to reproduce that toolchain or as a reference when building your own. For example, the [Makefile](Makefile) shows how to compile the SystemVerilog plugin against the Yosys installation that will load it. For the tools and version ranges each workflow supports, see the [RTL Buddy installation guide](https://rtl-buddy.github.io/rtl_buddy/latest/install/#external-tools-by-feature).
 
 ## What gets built, and why these refs
 
@@ -18,7 +20,7 @@ Run `git submodule status --cached` to list the exact tool commits for your chec
 
 ## Install
 
-Clone into the directory where the tools will run. Some binaries and Python launchers embed the checkout's absolute path.
+Install `rb` itself in your project with `uv add rtl_buddy`. Clone this repository into the directory where the tools will run. Some binaries and Python launchers embed the checkout's absolute path.
 
 ```sh
 git clone --recursive https://github.com/rtl-buddy/rtl-buddy-tools.git
@@ -49,7 +51,7 @@ brew install qt@5 ruby python@3.11 gnu-sed
 
 ### Linux
 
-The Linux recipes target Rocky Linux 8.10. Provide GCC 12 or newer, CMake 3.28 or newer, GNU Make, uv and the zlib and libffi development packages. Install Rust with [rustup](https://rustup.rs/) for Surfer and Veridian. KLayout also needs the Qt 5 development package (`qt5-qtbase-devel` on Rocky). Install Graphviz or GTKWave from the system when your workflow uses them.
+Provide GCC 12 or newer, CMake 3.28 or newer, GNU Make, uv and the zlib and libffi development packages. Install Rust with [rustup](https://rustup.rs/) for Surfer and Veridian. KLayout also needs the Qt 5 development package (`qt5-qtbase-devel` on Rocky). Install Graphviz or GTKWave from the system when your workflow uses them.
 
 If your compiler or runtime libraries come from site modules, copy [site-env.sh.example](site-env.sh.example) to `site-env.sh` and adjust its paths for your host. The Linux environment script reads that file in both interactive shells and CI. Run the following in Bash. The prerequisite installer builds missing dependencies under `~/.local` by default.
 
